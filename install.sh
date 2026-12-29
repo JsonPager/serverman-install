@@ -8,8 +8,8 @@ serverman_main() {
         echo '用法：sudo serverman update' >&2
         return 1
     fi
-    export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root GH_HOST=github.com GH_NO_UPDATE_NOTIFIER=1
-    unset GH_REPO GH_CONFIG_DIR XDG_CONFIG_HOME
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root GH_NO_UPDATE_NOTIFIER=1
+    unset GH_HOST GH_REPO GH_CONFIG_DIR XDG_CONFIG_HOME
     local repo=JsonPager/ServerMan cmd=/usr/local/bin/serverman
     local info tag asset digest version name status installed tmp
     if [[ ! -d /run/systemd/system ]] || ! command -v apt-get >/dev/null; then
@@ -34,12 +34,16 @@ serverman_main() {
         refreshed=1
         apt-get install -y --no-remove gh ca-certificates
     fi
-    if ! gh auth status --hostname github.com >/dev/null 2>&1; then
+    if ! gh api user --hostname github.com --jq .login >/dev/null 2>&1; then
         echo '请在自己的浏览器打开 https://github.com/login/device 并输入下方设备码。'
         echo 'GitHub CLI 会保存 root 的授权。无系统密钥环时，凭据可能以明文保存在 root 的配置文件中。'
         gh auth login --hostname github.com --web --git-protocol https </dev/tty
+        gh api user --hostname github.com --jq .login >/dev/null || {
+            echo '未能确认 GitHub 登录，请检查网络和 root 的 GitHub CLI 授权。' >&2
+            return 1
+        }
     fi
-    info=$(gh api "repos/$repo/releases/latest" --jq '
+    info=$(gh api "repos/$repo/releases/latest" --hostname github.com --jq '
         .tag_name as $tag | .assets[] |
         select(.name == ("serverman_" + ($tag | ltrimstr("v")) + "_all.deb")) |
         [$tag, .id, .digest] | @tsv') || {
@@ -66,7 +70,7 @@ serverman_main() {
         fi
         tmp=$(mktemp -d /tmp/serverman.XXXXXXXX)
         trap "rm -f -- '$tmp/$name'; rmdir -- '$tmp'" EXIT
-        gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$asset" > "$tmp/$name"
+        gh api -H 'Accept: application/octet-stream' --hostname github.com "repos/$repo/releases/assets/$asset" > "$tmp/$name"
         cd "$tmp"
         printf '%s  %s\n' "${digest#sha256:}" "$name" | sha256sum -c -
         if [[ $(dpkg-deb -f "$name" Package) != serverman ||
